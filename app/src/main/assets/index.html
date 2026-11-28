@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Starlink Aim</title>
+<style>
+/* Layout: one column, location on top, the answer as a big readout, then live aiming tools. */
+:root{
+  --bg:#0b1220; --panel:#121b2e; --panel-2:#18233a; --line:#25324d;
+  --fg:#e8eef9; --muted:#8b9ab8; --accent:#3d7bff; --good:#7cf0b4;
+  --warn:#ffb547; --bad:#ff6b6b; --geo:#ff9a4d;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"Roboto Mono","SFMono-Regular",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 var(--body);-webkit-tap-highlight-color:transparent}
+main{padding:12px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:14px;max-width:560px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:env(safe-area-inset-top)}
+h1{font-size:19px;margin:0;letter-spacing:.2px}
+.chip{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);padding:4px 10px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.chip.ok{color:var(--good)} .chip.err{color:var(--bad)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.label{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:10px;padding:11px 12px;font:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--panel-2);color:var(--fg);border:1px solid var(--line)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button:active{transform:translateY(1px)}
+button:focus-visible{outline:2px solid var(--good)}
+.gps{width:100%;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px}
+.coords{margin-top:8px;font:13px var(--mono);color:var(--muted)}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big{background:var(--bg);border-radius:12px;padding:12px;border:1px solid var(--line)}
+.big .v{font:600 30px/1.1 var(--mono);font-variant-numeric:tabular-nums}
+.big .s{font-size:12px;color:var(--muted);margin-top:4px}
+.note{font-size:13px;color:var(--muted);margin-top:10px}
+.progress{height:4px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:var(--bg);padding:4px;border-radius:12px;margin-bottom:12px}
+.tabs button{border:0;background:transparent;color:var(--muted);padding:9px 4px}
+.tabs button[aria-selected=true]{background:var(--panel-2);color:var(--fg);font-weight:600}
+canvas{display:block;width:100%;max-width:420px;margin:0 auto;aspect-ratio:1}
+.guide{text-align:center;font:600 22px var(--body);margin-top:10px;min-height:32px}
+.guide.on{color:var(--good)}
+.hint{text-align:center;font-size:13px;color:var(--muted);margin-top:6px}
+.warn{color:var(--warn)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:10px;justify-content:center}
+.legend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--c);vertical-align:-1px}
+footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Starlink Aim</h1>
+    <span class="chip" id="dataChip">Loading satellites…</span>
+  </header>
+
+  <section>
+    <div class="label">Your location</div>
+    <button class="gps primary" id="gpsBtn">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      Use my GPS location
+    </button>
+    <form class="row" id="searchForm">
+      <input id="searchInput" placeholder="Town, address, or 51.50, -0.12" autocomplete="off" enterkeyhint="search">
+      <button type="submit">Find</button>
+    </form>
+    <div class="coords" id="coords">No location yet</div>
+  </section>
+
+  <section>
+    <div class="label">Point the dish</div>
+    <div class="answer">
+      <div class="big"><div class="v" id="dirV">—</div><div class="s" id="dirS">compass direction</div></div>
+      <div class="big"><div class="v" id="tiltV">—</div><div class="s">tilt from flat</div></div>
+    </div>
+    <div class="progress" id="progress" hidden><i></i></div>
+    <div class="note" id="resultNote">Set your location to work out the direction.</div>
+  </section>
+
+  <section>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="compass">Compass</button>
+      <button role="tab" aria-selected="false" data-tab="tilt">Tilt</button>
+      <button role="tab" aria-selected="false" data-tab="sky">Sky</button>
+    </div>
+    <div data-panel="compass">
+      <canvas id="compassCv" width="640" height="640"></canvas>
+      <div class="guide" id="compassGuide">—</div>
+      <div class="hint" id="compassHint">Hold the phone flat and point its top edge where you want the dish to face. Keep away from metal and cars.</div>
+    </div>
+    <div data-panel="tilt" hidden>
+      <canvas id="tiltCv" width="640" height="640"></canvas>
+      <div class="guide" id="tiltGuide">—</div>
+      <div class="hint">Lay the phone flat on the dish face, then adjust the dish until the needle reaches the green mark.</div>
+    </div>
+    <div data-panel="sky" hidden>
+      <canvas id="skyCv" width="640" height="640"></canvas>
+      <div class="legend">
+        <span style="--c:var(--good)">usable satellite</span>
+        <span style="--c:var(--bad)">blocked (GEO zone)</span>
+        <span style="--c:#4a5675">too low</span>
+        <span style="--c:var(--accent)">dish view</span>
+      </div>
+      <div class="hint">Centre is straight up, edge is the horizon. The dish needs this patch of sky clear of trees and buildings.</div>
+    </div>
+  </section>
+
+  <footer>Directions use true north (magnetic correction applied automatically). This is an independent estimate; confirm with the Obstructions check in the official Starlink app.</footer>
+</main>
+
+<script src="satellite.min.js"></script>
+<script>
+"use strict";
+// ------------------------------------------------------------------ config
+const MIN_EL = 25, FOV_HALF = 50, GSO_ANGLE = 18, WINDOW_MIN = 60, STEP_MIN = 5;
+const MAX_CACHE_H = 12, D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+const A = window.Android || null;
+const $ = id => document.getElementById(id);
+
+const state = {
+  sats: [], loc: null, result: null, heading: null, phoneTilt: null,
+  accuracy: 3, declination: 0, busy: false, tab: "compass"
+};
+
+// ------------------------------------------------------------------ utils
+const compassName = az => COMPASS[Math.floor(((az + 11.25) % 360) / 22.5)];
+const vec = (az, el) => [Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el)];
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+function setChip(text, cls) { const c = $("dataChip"); c.textContent = text; c.className = "chip " + (cls || ""); }
+
+// ------------------------------------------------------------------ satellite data
+function parseTles(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean), out = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (lines[i].startsWith("1 ") && lines[i + 1].startsWith("2 ")) {
+      try { const s = satellite.twoline2satrec(lines[i], lines[i + 1]); if (!s.error) out.push(s); } catch {}
+      i++;
+    }
+  }
+  return out;
+}
+
+function loadSatellites(force) {
+  if (!A) { setChip("Open in the app to load satellites", "err"); return; }
+  const age = A.tleAgeHours();
+  if (!force && age >= 0 && age < MAX_CACHE_H) { useTle(A.readTle(), `${age.toFixed(1)} h old`); return; }
+  setChip("Downloading satellites…");
+  A.downloadTle();
+}
+window.onTleDownloaded = (ok, err) => {
+  if (ok) { useTle(A.readTle(), "updated now"); return; }
+  const age = A.tleAgeHours();
+  if (age >= 0) useTle(A.readTle(), `offline, ${age.toFixed(0)} h old`);
+  else setChip("No internet: can't get satellite data", "err");
+};
+function useTle(text, info) {
+  state.sats = parseTles(text);
+  setChip(`${state.sats.length.toLocaleString()} satellites · ${info}`, "ok");
+  if (state.loc) calculate();
+}
+
+// ------------------------------------------------------------------ location
+window.onLocation = (lat, lon, acc, fresh, decl) => {
+  state.declination = decl;
+  setLocation(lat, lon, `GPS ±${Math.round(acc)} m`, true);
+};
+window.onLocationError = msg => { $("coords").textContent = msg; };
+
+function setLocation(lat, lon, label, quiet) {
+  const prev = state.loc;
+  state.loc = { lat, lon, label };
+  store.set("loc", state.loc);
+  if (A && !label.startsWith("GPS")) { A.setDeclinationFor(lat, lon); state.declination = A.declination(); }
+  $("coords").textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)} · ${label}`;
+  // a refined GPS fix a few metres away doesn't change the answer
+  const moved = !prev || Math.abs(prev.lat - lat) > 0.05 || Math.abs(prev.lon - lon) > 0.05;
+  if (moved || !quiet || !state.result) calculate();
+}
+
+$("gpsBtn").onclick = () => {
+  if (!A) { $("coords").textContent = "GPS works inside the app."; return; }
+  $("coords").textContent = "Finding your location…";
+  A.requestLocation();
+};
+$("searchForm").onsubmit = e => {
+  e.preventDefault();
+  const q = $("searchInput").value.trim();
+  if (!q) return;
+  const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) {
+    const lat = +m[1], lon = +m[2];
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) { setLocation(lat, lon, "entered"); return; }
+  }
+  if (!A) { $("coords").textContent = "Place search works inside the app. Enter coordinates instead."; return; }
+  $("coords").textContent = "Searching…";
+  A.searchPlace(q);
+};
+window.onPlaceResult = (json, err) => {
+  let hits = [];
+  try { hits = JSON.parse(json); } catch {}
+  if (!hits.length) { $("coords").textContent = err ? `Search failed: ${err}` : "No place found. Try a nearby town."; return; }
+  setLocation(+hits[0].lat, +hits[0].lon, hits[0].display_name.split(",").slice(0, 2).join(","));
+};
+
+// ------------------------------------------------------------------ the calculation
+function geoArc(gd) {
+  const pts = [];
+  for (let d = -90; d <= 90; d += 1) {
+    const l = gd.longitude + d * D2R, R = 42164;
+    const la = satellite.ecfToLookAngles(gd, { x: R * Math.cos(l), y: R * Math.sin(l), z: 0 });
+    if (la.elevation > 0) pts.push({ az: la.azimuth, el: la.elevation, v: vec(la.azimuth, la.elevation) });
+  }
+  return pts;
+}
+
+// Starlink dishes lean away from the geostationary belt when the sky allows,
+// so ties are broken in favour of pointing further from it (up to +18%).
+function bestPointing(points, arc) {
+  if (!points.length) return null;
+  const cosFov = Math.cos(FOV_HALF * D2R);
+  const awayBonus = c => {
+    let best = -1;
+    for (const g of arc) best = Math.max(best, c[0] * g.v[0] + c[1] * g.v[1] + c[2] * g.v[2]);
+    const sep = arc.length ? Math.acos(Math.min(1, best)) * R2D : 60;
+    return 1 + 0.003 * Math.min(60, sep);
+  };
+  let best = null;
+  for (let el = 30; el <= 90; el += 2) {
+    for (let az = 0; az < 360; az += 3) {
+      const c = vec(az * D2R, el * D2R);
+      let score = 0, n = 0;
+      for (const p of points) {
+        const d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2];
+        if (d >= cosFov) { score += d; n++; }
+      }
+      score *= awayBonus(c);
+      if (!best || score > best.score) best = { az, el, score, n };
+      if (el === 90) break;   // every azimuth is the same at the zenith
+    }
+  }
+  return best;
+}
+
+function calculate() {
+  if (!state.loc || !state.sats.length || state.busy) return;
+  state.busy = true;
+  const { lat, lon } = state.loc;
+  const gd = { latitude: lat * D2R, longitude: lon * D2R, height: 0 };
+  const t0 = Date.now();
+  const times = [];
+  for (let m = 0; m <= WINDOW_MIN; m += STEP_MIN) {
+    const d = new Date(t0 + m * 60000);
+    times.push({ d, gmst: satellite.gstime(d) });
+  }
+  const arc = geoArc(gd);
+  const cosGso = Math.cos(GSO_ANGLE * D2R);
+  const points = [], now = [];
+  const sats = state.sats;
+  let i = 0;
+  const bar = $("progress"); bar.hidden = false;
+  $("resultNote").textContent = "Working out where the satellites will be…";
+
+  function inGeoZone(v) {
+    for (const g of arc) if (v[0] * g.v[0] + v[1] * g.v[1] + v[2] * g.v[2] > cosGso) return true;
+    return false;
+  }
+
+  function chunk() {
+    const end = Math.min(sats.length, i + 400);
+    for (; i < end; i++) {
+      for (let k = 0; k < times.length; k++) {
+        const pv = satellite.propagate(sats[i], times[k].d);
+        const p = pv && pv.position;
+        if (!p || isNaN(p.x)) break;
+        const alt = Math.hypot(p.x, p.y, p.z) - 6371;
+        if (alt < 300 || alt > 650) break;          // decayed or still raising orbit
+        const la = satellite.ecfToLookAngles(gd, satellite.eciToEcf(p, times[k].gmst));
+        const elDeg = la.elevation * R2D;
+        if (elDeg < 0 && k > 0) continue;
+        const v = vec(la.azimuth, la.elevation);
+        const usable = elDeg >= MIN_EL && !inGeoZone(v);
+        if (usable) points.push(v);
+        if (k === 0 && elDeg > 0) {
+          now.push({ az: la.azimuth, el: la.elevation, kind: usable ? "ok" : elDeg >= MIN_EL ? "geo" : "low" });
+        }
+      }
+    }
+    bar.firstElementChild.style.width = (100 * i / sats.length) + "%";
+    if (i < sats.length) { setTimeout(chunk, 0); return; }
+    bar.hidden = true;
+    state.busy = false;
+    state.result = { rec: bestPointing(points, arc), now, arc, time: new Date(t0) };
+    showResult();
+  }
+  chunk();
+}
+
+function showResult() {
+  const r = state.result, rec = r.rec;
+  if (!rec) {
+    $("dirV").textContent = "—"; $("tiltV").textContent = "—";
+    $("resultNote").textContent = "No usable Starlink satellites pass over this location in the next hour. Starlink may not cover this area.";
+  } else {
+    $("dirV").textContent = `${compassName(rec.az)} ${rec.az}°`;
+    $("dirS").textContent = "compass direction (true)";
+    $("tiltV").textContent = `${90 - rec.el}°`;
+    const usable = r.now.filter(s => s.kind === "ok").length;
+    const t = r.time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("resultNote").textContent =
+      `Face the dish ${compassName(rec.az)} (${rec.az}° from true north) and lean it back ${90 - rec.el}° from flat. ` +
+      `${usable} usable satellites overhead right now · calculated ${t}.`;
+  }
+  drawAll();
+}
+
+// ------------------------------------------------------------------ live sensors
+window.onSensor = (heading, tilt, acc) => {
+  state.heading = heading;
+  state.phoneTilt = tilt >= 0 ? tilt : null;
+  state.accuracy = acc;
+  if (state.tab !== "sky") drawAll();
+};
+
+// ------------------------------------------------------------------ drawing
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function ctxFor(id) {
+  const c = $(id), g = c.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height);
+  return { c, g, cx: c.width / 2, cy: c.height / 2, R: c.width / 2 - 52 };
+}
+
+function drawAll() {
+  if (state.tab === "compass") drawCompass();
+  else if (state.tab === "tilt") drawTilt();
+  else drawSky();
+}
+
+function drawCompass() {
+  const { g, cx, cy, R } = ctxFor("compassCv");
+  const h = state.heading, rec = state.result && state.result.rec;
+  const rot = h == null ? 0 : -h * D2R;
+  // dial (rotates so that it matches the real world)
+  g.save(); g.translate(cx, cy); g.rotate(rot);
+  g.strokeStyle = css("--line"); g.lineWidth = 2;
+  g.beginPath(); g.arc(0, 0, R, 0, 2 * Math.PI); g.stroke();
+  for (let a = 0; a < 360; a += 5) {
+    const len = a % 30 === 0 ? 22 : 10;
+    g.save(); g.rotate(a * D2R);
+    g.strokeStyle = a % 30 === 0 ? css("--fg") : css("--muted"); g.lineWidth = a % 30 === 0 ? 3 : 1.5;
+    g.beginPath(); g.moveTo(0, -R); g.lineTo(0, -R + len); g.stroke(); g.restore();
+  }
+  g.font = "600 34px " + css("--body"); g.textAlign = "center"; g.textBaseline = "middle";
+  [["N", 0], ["E", 90], ["S", 180], ["W", 270]].forEach(([t, a]) => {
+    g.save(); g.rotate(a * D2R); g.translate(0, -R + 50); g.rotate(-a * D2R - rot);
+    g.fillStyle = t === "N" ? css("--bad") : css("--fg"); g.fillText(t, 0, 0); g.restore();
+  });
+  // target wedge
+  if (rec) {
+    g.save(); g.rotate(rec.az * D2R);
+    g.fillStyle = css("--good"); g.globalAlpha = 0.18;
+    g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, -Math.PI / 2 - 5 * D2R, -Math.PI / 2 + 5 * D2R); g.fill();
+    g.globalAlpha = 1; g.fillStyle = css("--good");
+    g.beginPath(); g.moveTo(0, -R - 6); g.lineTo(-16, -R - 34); g.lineTo(16, -R - 34); g.closePath(); g.fill();
+    g.restore();
+  }
+  g.restore();
+  // fixed pointer = where the top of the phone points
+  g.fillStyle = css("--fg");
+  g.beginPath(); g.moveTo(cx, cy - R + 64); g.lineTo(cx - 18, cy + 10); g.lineTo(cx, cy - 6); g.lineTo(cx + 18, cy + 10); g.closePath(); g.fill();
+  g.font = "600 44px " + css("--mono"); g.fillStyle = css("--fg");
+  g.fillText(h == null ? "--" : `${Math.round(h)}°`, cx, cy + 70);
+
+  const guide = $("compassGuide"), hint = $("compassHint");
+  if (h == null) { guide.textContent = A ? "Waiting for compass…" : "Compass works inside the app"; guide.className = "guide"; }
+  else if (!rec) { guide.textContent = `Facing ${compassName(h)}`; guide.className = "guide"; }
+  else {
+    const diff = ((rec.az - h + 540) % 360) - 180;
+    if (Math.abs(diff) <= 5) { guide.textContent = "✓ On target"; guide.className = "guide on"; }
+    else { guide.textContent = `Turn ${diff > 0 ? "right" : "left"} ${Math.abs(Math.round(diff))}°`; guide.className = "guide"; }
+  }
+  if (h != null && state.accuracy < 2) {
+    hint.innerHTML = '<span class="warn">Compass needs calibrating: wave the phone in a figure-8 a few times.</span>';
+  } else {
+    hint.textContent = "Hold the phone flat and point its top edge where you want the dish to face. Keep away from metal and cars.";
+  }
+}
+
+function drawTilt() {
+  const { g } = ctxFor("tiltCv");
+  const rec = state.result && state.result.rec, t = state.phoneTilt;
+  const r = 390, ox = r + 70, oy = r + 90;   // pivot at bottom-right of a quarter dial
+  const ang = d => Math.PI + d * D2R;   // 0° = left (flat), 90° = straight up
+  g.lineCap = "round";
+  g.strokeStyle = css("--line"); g.lineWidth = 18;
+  g.beginPath(); g.arc(ox, oy, r, ang(0), ang(90)); g.stroke();
+  if (rec) {
+    const target = 90 - rec.el;
+    g.strokeStyle = css("--good"); g.lineWidth = 18;
+    g.beginPath(); g.arc(ox, oy, r, ang(target - 3), ang(target + 3)); g.stroke();
+  }
+  g.font = "26px " + css("--mono"); g.fillStyle = css("--muted"); g.textAlign = "center"; g.textBaseline = "middle";
+  for (let d = 0; d <= 90; d += 15) {
+    g.fillText(d + "°", ox + Math.cos(ang(d)) * (r + 40), oy + Math.sin(ang(d)) * (r + 40));
+  }
+  if (t != null) {
+    const d = Math.min(90, t);
+    g.strokeStyle = css("--fg"); g.lineWidth = 6;
+    g.beginPath(); g.moveTo(ox, oy); g.lineTo(ox + Math.cos(ang(d)) * (r - 20), oy + Math.sin(ang(d)) * (r - 20)); g.stroke();
+  }
+  g.fillStyle = css("--fg"); g.beginPath(); g.arc(ox, oy, 10, 0, 2 * Math.PI); g.fill();
+  g.font = "600 48px " + css("--mono");
+  g.fillText(t == null ? "--" : `${Math.round(t)}°`, ox - r / 2, oy + 70);
+
+  const guide = $("tiltGuide");
+  if (t == null) { guide.textContent = A ? "Waiting for sensor…" : "Tilt meter works inside the app"; guide.className = "guide"; }
+  else if (!rec) { guide.textContent = "Set a location first"; guide.className = "guide"; }
+  else {
+    const diff = (90 - rec.el) - t;
+    if (Math.abs(diff) <= 3) { guide.textContent = "✓ Tilt is right"; guide.className = "guide on"; }
+    else { guide.textContent = diff > 0 ? `Lean back ${Math.round(diff)}° more` : `Raise up ${Math.round(-diff)}°`; guide.className = "guide"; }
+  }
+}
+
+function drawSky() {
+  const { g, cx, cy, R } = ctxFor("skyCv");
+  const xy = (az, el) => { const r = R * (90 - el * R2D) / 90; return [cx + r * Math.sin(az), cy - r * Math.cos(az)]; };
+  g.strokeStyle = css("--line"); g.lineWidth = 1.5;
+  [0, 30, 60].forEach(e => { g.beginPath(); g.arc(cx, cy, R * (90 - e) / 90, 0, 2 * Math.PI); g.stroke(); });
+  g.setLineDash([8, 6]); g.strokeStyle = css("--accent");
+  g.beginPath(); g.arc(cx, cy, R * (90 - MIN_EL) / 90, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+  g.font = "600 30px " + css("--body"); g.fillStyle = css("--fg"); g.textAlign = "center"; g.textBaseline = "middle";
+  [["N", 0], ["E", 90], ["S", 180], ["W", 270]].forEach(([t, a]) => {
+    const [x, y] = xy(a * D2R, -10 * D2R); g.fillText(t, x, y);
+  });
+  const r = state.result;
+  if (!r) { g.fillStyle = css("--muted"); g.font = "26px " + css("--body"); g.fillText("Set a location to see the sky", cx, cy); return; }
+  // GEO belt
+  if (r.arc.length > 1) {
+    g.strokeStyle = css("--geo"); g.lineWidth = 3; g.setLineDash([12, 8]); g.beginPath();
+    r.arc.forEach((p, k) => { const [x, y] = xy(p.az, p.el); k ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke(); g.setLineDash([]);
+  }
+  // dish field of view
+  if (r.rec) {
+    const b = vec(r.rec.az * D2R, r.rec.el * D2R);
+    const ref = Math.abs(b[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0];
+    const cross = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
+    let u1 = cross(b, ref); const n1 = Math.hypot(...u1); u1 = u1.map(x => x / n1);
+    const u2 = cross(b, u1), ha = FOV_HALF * D2R;
+    g.beginPath();
+    for (let t = 0; t <= 360; t += 6) {
+      const tr = t * D2R, v = [0, 1, 2].map(k => Math.cos(ha) * b[k] + Math.sin(ha) * (Math.cos(tr) * u1[k] + Math.sin(tr) * u2[k]));
+      const el = Math.max(0, Math.asin(Math.max(-1, Math.min(1, v[2])))), az = Math.atan2(v[0], v[1]);
+      const [x, y] = xy(az, el); t ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.closePath(); g.fillStyle = css("--accent"); g.globalAlpha = 0.18; g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = css("--accent"); g.lineWidth = 2; g.stroke();
+  }
+  const col = { ok: css("--good"), geo: css("--bad"), low: "#4a5675" };
+  ["low", "geo", "ok"].forEach(kind => {
+    g.fillStyle = col[kind];
+    r.now.filter(s => s.kind === kind).forEach(s => {
+      const [x, y] = xy(s.az, s.el); g.beginPath(); g.arc(x, y, kind === "low" ? 4 : 6, 0, 2 * Math.PI); g.fill();
+    });
+  });
+  if (r.rec) {
+    const [x, y] = xy(r.rec.az * D2R, r.rec.el * D2R);
+    g.strokeStyle = css("--fg"); g.fillStyle = css("--fg"); g.lineWidth = 5;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke();
+    g.beginPath(); g.arc(x, y, 11, 0, 2 * Math.PI); g.lineWidth = 4; g.stroke();
+  }
+}
+
+// ------------------------------------------------------------------ tabs + start
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll("[data-panel]").forEach(p => p.hidden = p.dataset.panel !== state.tab);
+  drawAll();
+});
+
+const saved = store.get("loc");
+if (saved && typeof saved.lat === "number") {
+  state.loc = saved;
+  $("coords").textContent = `${saved.lat.toFixed(5)}, ${saved.lon.toFixed(5)} · ${saved.label} (last used)`;
+  if (A) { A.setDeclinationFor(saved.lat, saved.lon); state.declination = A.declination(); }
+}
+drawAll();
+loadSatellites(false);
+if (A && !saved) A.requestLocation();
+</script>
+</body>
+</html>
