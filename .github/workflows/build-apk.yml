@@ -2,7 +2,11 @@ name: Build Android app
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write   # lets the workflow publish the APK as a release
 
 jobs:
   build:
@@ -10,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -29,3 +33,14 @@ jobs:
         with:
           name: StarlinkAim-APK
           path: StarlinkAim.apk
+
+      # Publishes a release so the APK has a permanent public link:
+      # https://github.com/<owner>/<repo>/releases/latest/download/StarlinkAim.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" StarlinkAim.apk \
+            --title "Starlink Aim (build ${{ github.run_number }})" \
+            --notes "Download StarlinkAim.apk below and open it on your Android phone to install." \
+            --latest

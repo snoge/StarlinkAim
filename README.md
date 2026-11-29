@@ -11,19 +11,25 @@ Shows which way to point a Starlink dish, and how far to tilt it, for wherever y
 
 This is an independent estimate. After installing the dish, confirm with the Obstructions check in the official Starlink app.
 
+## Download
+
+**Direct link to the latest app:** <https://github.com/snoge/StarlinkAim/releases/latest/download/StarlinkAim.apk>
+
+Open it on your Android phone, allow installing from this source, and tap **Install**.
+
 ---
 
-## Get the app on your phone — Option A: GitHub builds it for you (no software to install)
+## Build it yourself — Option A: GitHub builds it for you (no software to install)
 
 1. Create a free account at <https://github.com> and sign in.
 2. Click **+** (top right) → **New repository**. Name it `StarlinkAim`, leave it **Public** or Private, click **Create repository**.
 3. On the new page click **uploading an existing file**. Unzip `StarlinkAim.zip` on your computer, open the `StarlinkAim` folder, select **everything inside it** (including the hidden `.github` folder — on Windows enable *View → Hidden items*, on Mac press Cmd+Shift+.) and drag it onto the page. Click **Commit changes**.
    * If the `.github` folder won't upload, create it by hand: **Add file → Create new file**, type the name `.github/workflows/build-apk.yml`, and paste in the contents of that file.
 4. Open the **Actions** tab. A run called *Build Android app* starts by itself (click **Run workflow** if not). Wait about 5 minutes for the green tick.
-5. Click the finished run, scroll to **Artifacts**, download **StarlinkAim-APK**. It's a zip containing `StarlinkAim.apk`.
+5. Open **Releases** on the right of the repository page and download `StarlinkAim.apk`.
 6. Send `StarlinkAim.apk` to your phone (email, Google Drive, USB cable) and tap it. Android will ask you to allow installing from this source — allow it, then tap **Install**.
 
-## Option B: Android Studio
+### Option B: Android Studio
 
 1. Install Android Studio from <https://developer.android.com/studio>.
 2. **File → Open** and choose the `StarlinkAim` folder. Wait for it to finish syncing.
