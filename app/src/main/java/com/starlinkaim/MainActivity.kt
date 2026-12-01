@@ -243,6 +243,18 @@ class MainActivity : Activity(), SensorEventListener {
             }.start()
         }
 
+        /** Reads the dish's own pointing data (current + where Starlink wants it). */
+        @JavascriptInterface
+        fun dishStatus() {
+            Thread {
+                try {
+                    js("onDishStatus(${q(DishClient.alignment().toString())})")
+                } catch (e: Exception) {
+                    js("onDishError(${q(e.message ?: e.javaClass.simpleName)})")
+                }
+            }.start()
+        }
+
         @JavascriptInterface
         fun searchPlace(query: String) {
             Thread {

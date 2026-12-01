@@ -37,6 +37,8 @@ button:focus-visible{outline:2px solid var(--good)}
 .big .v{font:600 30px/1.1 var(--mono);font-variant-numeric:tabular-nums}
 .big .s{font-size:12px;color:var(--muted);margin-top:4px}
 .diagram{display:block;width:100%;max-width:360px;margin:12px auto 0}
+.dish-intro{font-size:14px;color:var(--muted);margin-bottom:10px}
+#dishGuide{margin:0 0 10px}
 .note{font-size:13px;color:var(--muted);margin-top:10px}
 .progress{height:4px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:10px}
 .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
@@ -74,8 +76,22 @@ footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
     <div class="coords" id="coords">No location yet</div>
   </section>
 
+  <section id="dishSec">
+    <div class="label">Live from your dish</div>
+    <div class="dish-intro" id="dishIntro">Most accurate: connect the phone to your Starlink Wi-Fi and the app reads the exact direction Starlink wants straight from the dish.</div>
+    <button class="gps" id="dishBtn">Connect to my dish</button>
+    <div id="dishLive" hidden>
+      <div class="guide" id="dishGuide">—</div>
+      <div class="answer">
+        <div class="big"><div class="v" id="dishNow">—</div><div class="s">dish faces now</div></div>
+        <div class="big"><div class="v" id="dishWant">—</div><div class="s">Starlink wants</div></div>
+      </div>
+    </div>
+    <div class="note" id="dishNote"></div>
+  </section>
+
   <section>
-    <div class="label">Point the dish</div>
+    <div class="label">Estimate from satellite data</div>
     <div class="answer">
       <div class="big"><div class="v" id="dirV">—</div><div class="s" id="dirS">compass direction</div></div>
       <div class="big"><div class="v" id="tiltV">—</div><div class="s">tilt from flat</div></div>
@@ -344,6 +360,70 @@ function showResult() {
   drawAll();
 }
 
+
+// ------------------------------------------------------------------ live dish
+// The dish reports where it points and where Starlink wants it to point.
+const dish = { polling: false, data: null, fails: 0 };
+const fmtDir = az => `${compassName(((az % 360) + 360) % 360)} ${Math.round(((az % 360) + 360) % 360)}°`;
+function pollDish() {
+  if (!A || !dish.polling) return;
+  A.dishStatus();
+}
+window.onDishStatus = json => {
+  let d; try { d = JSON.parse(json); } catch { d = {}; }
+  dish.data = d; dish.fails = 0;
+  $("dishLive").hidden = false; $("dishIntro").hidden = true;
+  $("dishBtn").textContent = "Stop reading dish";
+  const hasWant = d.wantAz !== undefined || d.wantEl !== undefined;
+  const az = d.az ?? 0, el = d.el ?? 90, tilt = 90 - el;
+  $("dishNow").textContent = d.az === undefined ? "—" : `${fmtDir(az)}`;
+  if (hasWant) {
+    const wAz = d.wantAz ?? 0, wTilt = 90 - (d.wantEl ?? 90);
+    $("dishWant").textContent = fmtDir(wAz);
+    const diff = ((wAz - az + 540) % 360) - 180, tdiff = wTilt - tilt;
+    const g = $("dishGuide");
+    if (Math.abs(diff) <= 5 && Math.abs(tdiff) <= 5) { g.textContent = "✓ Dish is aligned"; g.className = "guide on"; }
+    else if (Math.abs(diff) > 5) {
+      g.textContent = `Rotate ${diff > 0 ? "clockwise" : "anticlockwise"} ${Math.round(Math.abs(diff))}°`; g.className = "guide";
+    } else { g.textContent = tdiff > 0 ? `Tilt back ${Math.round(tdiff)}° more` : `Raise up ${Math.round(-tdiff)}°`; g.className = "guide"; }
+    $("dishNote").textContent =
+      `Dish tilt now ${Math.round(tilt)}°, Starlink wants ${Math.round(wTilt)}°. ` +
+      "Clockwise means as seen from above. The compass and tilt tabs below now use the dish's own target.";
+  } else {
+    $("dishWant").textContent = "—";
+    $("dishGuide").textContent = "Connected"; $("dishGuide").className = "guide";
+    $("dishNote").textContent = "The dish didn't report a target direction. Use the Starlink app's alignment screen.";
+  }
+  drawAll();
+  if (dish.polling) setTimeout(pollDish, 1500);
+};
+window.onDishError = msg => {
+  dish.fails++;
+  $("dishNote").textContent = msg.startsWith("dish not found")
+    ? "Can't reach the dish. Connect the phone to your Starlink Wi-Fi (not mobile data), make sure the dish is powered, then try again."
+    : `Couldn't read the dish: ${msg}`;
+  if (dish.fails >= 3 || !dish.data) { stopDish(); return; }
+  if (dish.polling) setTimeout(pollDish, 2500);
+};
+function stopDish() {
+  dish.polling = false;
+  $("dishBtn").textContent = dish.data ? "Read dish again" : "Try again";
+}
+$("dishBtn").onclick = () => {
+  if (!A) { $("dishNote").textContent = "Reading the dish works inside the app."; return; }
+  if (dish.polling) { stopDish(); return; }
+  dish.polling = true; dish.fails = 0;
+  $("dishBtn").textContent = "Connecting…";
+  $("dishNote").textContent = "";
+  pollDish();
+};
+// target used by the compass and tilt tabs: the dish's own when we have it
+function aimTarget() {
+  const d = dish.data;
+  if (d && (d.wantAz !== undefined || d.wantEl !== undefined)) return { az: ((d.wantAz ?? 0) % 360 + 360) % 360, el: d.wantEl ?? 90, fromDish: true };
+  return state.result && state.result.rec;
+}
+
 // ------------------------------------------------------------------ live sensors
 window.onSensor = (heading, tilt, acc) => {
   state.heading = heading;
@@ -368,7 +448,7 @@ function drawAll() {
 
 function drawCompass() {
   const { g, cx, cy, R } = ctxFor("compassCv");
-  const h = state.heading, rec = state.result && state.result.rec;
+  const h = state.heading, rec = aimTarget();
   const rot = h == null ? 0 : -h * D2R;
   // dial (rotates so that it matches the real world)
   g.save(); g.translate(cx, cy); g.rotate(rot);
@@ -418,7 +498,7 @@ function drawCompass() {
 
 function drawTilt() {
   const { g } = ctxFor("tiltCv");
-  const rec = state.result && state.result.rec, t = state.phoneTilt;
+  const rec = aimTarget(), t = state.phoneTilt;
   const r = 390, ox = r + 70, oy = r + 90;   // pivot at bottom-right of a quarter dial
   const ang = d => Math.PI + d * D2R;   // 0° = left (flat), 90° = straight up
   g.lineCap = "round";
