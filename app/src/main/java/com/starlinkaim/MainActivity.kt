@@ -213,19 +213,33 @@ class MainActivity : Activity(), SensorEventListener {
         @JavascriptInterface
         fun readTle(): String = if (tleFile.exists()) tleFile.readText() else ""
 
+        /**
+         * Tries each source in turn. CelesTrak refuses repeat downloads from the same
+         * connection for ~2 hours and is sometimes down, so the app falls back to a copy
+         * that this project's GitHub repository refreshes every 6 hours.
+         */
         @JavascriptInterface
         fun downloadTle() {
             Thread {
-                try {
-                    val text = httpGet(
-                        "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle", 60_000
-                    )
-                    if (!text.contains("\n1 ")) throw RuntimeException("unexpected data")
-                    tleFile.writeText(text)
-                    js("onTleDownloaded(true, '')")
-                } catch (e: Exception) {
-                    js("onTleDownloaded(false, ${q(e.message ?: "download failed")})")
+                val sources = listOf(
+                    "CelesTrak" to "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle",
+                    "GitHub copy" to "https://github.com/snoge/StarlinkAim/releases/download/tle-data/starlink.tle",
+                    "CelesTrak (SpaceX data)" to
+                        "https://celestrak.org/NORAD/elements/supplemental/sup-gp.php?FILE=starlink&FORMAT=tle",
+                )
+                val errors = mutableListOf<String>()
+                for ((name, url) in sources) {
+                    try {
+                        val text = httpGet(url, 45_000)
+                        if (text.lines().count { it.startsWith("1 ") } < 500) throw RuntimeException("incomplete data")
+                        tleFile.writeText(text)
+                        js("onTleDownloaded(true, ${q(name)})")
+                        return@Thread
+                    } catch (e: Exception) {
+                        errors += "$name: ${e.message ?: e.javaClass.simpleName}"
+                    }
                 }
+                js("onTleDownloaded(false, ${q(errors.joinToString("; "))})")
             }.start()
         }
 

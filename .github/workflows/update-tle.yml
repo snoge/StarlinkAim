@@ -1,0 +1,35 @@
+name: Refresh satellite data copy
+
+# Keeps a backup copy of the Starlink orbit data that the app can download
+# when CelesTrak is busy or refusing repeat downloads.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/update-tle.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Starlink orbits
+        run: |
+          curl -sSfL --retry 3 --retry-delay 20 -A "StarlinkAim-mirror (github.com/snoge/StarlinkAim)" \
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle" -o starlink.tle
+          n=$(grep -c '^1 ' starlink.tle); echo "satellites: $n"; [ "$n" -gt 500 ]
+
+      - name: Publish to the tle-data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view tle-data >/dev/null 2>&1 || \
+            gh release create tle-data --prerelease --latest=false \
+              --title "Satellite data (auto-updated)" \
+              --notes "Backup copy of Starlink orbit data used by the app. Refreshed every 6 hours. Not an app release."
+          gh release upload tle-data starlink.tle --clobber

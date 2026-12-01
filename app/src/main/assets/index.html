@@ -20,7 +20,7 @@ main{padding:12px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-ar
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:env(safe-area-inset-top)}
 h1{font-size:19px;margin:0;letter-spacing:.2px}
 .chip{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);padding:4px 10px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
-.chip.ok{color:var(--good)} .chip.err{color:var(--bad)}
+.chip.ok{color:var(--good)} .chip.err{color:var(--bad);border-color:var(--bad);cursor:pointer}
 section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
 .label{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
 .row{display:flex;gap:8px}
@@ -172,12 +172,17 @@ function loadSatellites(force) {
   setChip("Downloading satellites…");
   A.downloadTle();
 }
-window.onTleDownloaded = (ok, err) => {
-  if (ok) { useTle(A.readTle(), "updated now"); return; }
+window.onTleDownloaded = (ok, detail) => {
+  if (ok) { useTle(A.readTle(), `updated now from ${detail}`); return; }
+  console.warn("satellite download failed:", detail);
+  state.tleError = detail;
   const age = A.tleAgeHours();
-  if (age >= 0) useTle(A.readTle(), `offline, ${age.toFixed(0)} h old`);
-  else setChip("No internet: can't get satellite data", "err");
+  if (age >= 0) useTle(A.readTle(), `offline copy, ${age.toFixed(0)} h old`);
+  else setChip("Couldn't download satellites · tap to retry", "err");
+  $("resultNote").textContent = age >= 0 ? $("resultNote").textContent :
+    "Satellite data didn't download. Check the phone is online, then tap the red label at the top to try again. Details: " + detail;
 };
+$("dataChip").onclick = () => { if (A && !state.busy) loadSatellites(true); };
 function useTle(text, info) {
   state.sats = parseTles(text);
   setChip(`${state.sats.length.toLocaleString()} satellites · ${info}`, "ok");
