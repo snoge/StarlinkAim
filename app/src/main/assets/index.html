@@ -36,6 +36,7 @@ button:focus-visible{outline:2px solid var(--good)}
 .big{background:var(--bg);border-radius:12px;padding:12px;border:1px solid var(--line)}
 .big .v{font:600 30px/1.1 var(--mono);font-variant-numeric:tabular-nums}
 .big .s{font-size:12px;color:var(--muted);margin-top:4px}
+.diagram{display:block;width:100%;max-width:360px;margin:12px auto 0}
 .note{font-size:13px;color:var(--muted);margin-top:10px}
 .progress{height:4px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:10px}
 .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
@@ -79,6 +80,20 @@ footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
       <div class="big"><div class="v" id="dirV">—</div><div class="s" id="dirS">compass direction</div></div>
       <div class="big"><div class="v" id="tiltV">—</div><div class="s">tilt from flat</div></div>
     </div>
+    <svg class="diagram" viewBox="0 0 320 120" role="img" aria-label="Side view: the dish face looks toward the direction shown, kickstand on the opposite side">
+      <line x1="10" y1="100" x2="310" y2="100" stroke="var(--line)" stroke-width="2"/>
+      <g transform="translate(160 92) rotate(-25)">
+        <rect x="-52" y="-8" width="104" height="10" rx="3" fill="var(--fg)"/>
+        <rect x="-52" y="-11" width="104" height="4" rx="2" fill="var(--good)"/>
+      </g>
+      <line x1="192" y1="80" x2="196" y2="100" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/>
+      <path d="M150 66 L118 22" stroke="var(--good)" stroke-width="3" stroke-dasharray="6 5" fill="none"/>
+      <path d="M112 14 L126 22 L114 30 Z" fill="var(--good)" transform="rotate(-55 118 22)"/>
+      <text x="22" y="92" fill="var(--good)" font-size="15" font-weight="700" id="faceText">NORTH</text>
+      <text x="298" y="92" fill="var(--muted)" font-size="13" text-anchor="end" id="backText">SOUTH</text>
+      <text x="136" y="26" fill="var(--muted)" font-size="11">face looks this way</text>
+      <text x="196" y="116" fill="var(--muted)" font-size="11" text-anchor="middle">kickstand + cable</text>
+    </svg>
     <div class="progress" id="progress" hidden><i></i></div>
     <div class="note" id="resultNote">Set your location to work out the direction.</div>
   </section>
@@ -92,7 +107,7 @@ footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
     <div data-panel="compass">
       <canvas id="compassCv" width="640" height="640"></canvas>
       <div class="guide" id="compassGuide">—</div>
-      <div class="hint" id="compassHint">Hold the phone flat and point its top edge where you want the dish to face. Keep away from metal and cars.</div>
+      <div class="hint" id="compassHint">Stand behind the dish, looking the same way as its face. Hold the phone flat with the top edge pointing that way. Keep away from metal and cars.</div>
     </div>
     <div data-panel="tilt" hidden>
       <canvas id="tiltCv" width="640" height="640"></canvas>
@@ -223,29 +238,24 @@ function geoArc(gd) {
   return pts;
 }
 
-// Starlink dishes lean away from the geostationary belt when the sky allows,
-// so ties are broken in favour of pointing further from it (up to +18%).
-function bestPointing(points, arc) {
+// Starlink dishes face the pole: north in the northern hemisphere, south in the
+// southern, keeping the geostationary belt (over the equator) out of view. That
+// matches Starlink's own guidance and what its app asks for. Only the tilt is
+// optimised here. Close to the equator both directions are tried.
+function bestPointing(points, lat) {
   if (!points.length) return null;
   const cosFov = Math.cos(FOV_HALF * D2R);
-  const awayBonus = c => {
-    let best = -1;
-    for (const g of arc) best = Math.max(best, c[0] * g.v[0] + c[1] * g.v[1] + c[2] * g.v[2]);
-    const sep = arc.length ? Math.acos(Math.min(1, best)) * R2D : 60;
-    return 1 + 0.003 * Math.min(60, sep);
-  };
+  const azimuths = Math.abs(lat) < 15 ? [0, 180] : [lat >= 0 ? 0 : 180];
   let best = null;
-  for (let el = 30; el <= 90; el += 2) {
-    for (let az = 0; az < 360; az += 3) {
+  for (const az of azimuths) {
+    for (let el = 30; el <= 90; el += 1) {
       const c = vec(az * D2R, el * D2R);
       let score = 0, n = 0;
       for (const p of points) {
         const d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2];
         if (d >= cosFov) { score += d; n++; }
       }
-      score *= awayBonus(c);
       if (!best || score > best.score) best = { az, el, score, n };
-      if (el === 90) break;   // every azimuth is the same at the zenith
     }
   }
   return best;
@@ -299,7 +309,7 @@ function calculate() {
     if (i < sats.length) { setTimeout(chunk, 0); return; }
     bar.hidden = true;
     state.busy = false;
-    state.result = { rec: bestPointing(points, arc), now, arc, time: new Date(t0) };
+    state.result = { rec: bestPointing(points, lat), now, arc, time: new Date(t0) };
     showResult();
   }
   chunk();
@@ -311,14 +321,20 @@ function showResult() {
     $("dirV").textContent = "—"; $("tiltV").textContent = "—";
     $("resultNote").textContent = "No usable Starlink satellites pass over this location in the next hour. Starlink may not cover this area.";
   } else {
-    $("dirV").textContent = `${compassName(rec.az)} ${rec.az}°`;
-    $("dirS").textContent = "compass direction (true)";
-    $("tiltV").textContent = `${90 - rec.el}°`;
+    const side = rec.az === 0 ? "north" : "south", back = rec.az === 0 ? "south" : "north";
+    const tilt = 90 - rec.el;
+    $("dirV").textContent = rec.az === 0 ? "North" : "South";
+    $("dirS").textContent = `${rec.az}° · the way the face looks`;
+    $("tiltV").textContent = `${tilt}°`;
+    $("faceText").textContent = side.toUpperCase();
+    $("backText").textContent = back.toUpperCase();
     const usable = r.now.filter(s => s.kind === "ok").length;
     const t = r.time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     $("resultNote").textContent =
-      `Face the dish ${compassName(rec.az)} (${rec.az}° from true north) and lean it back ${90 - rec.el}° from flat. ` +
-      `${usable} usable satellites overhead right now · calculated ${t}.`;
+      `Turn the dish so its white face looks ${side}, with the kickstand and cable on the ${back} side. ` +
+      (tilt < 3 ? "Keep the face almost flat. " : `Tilt the face about ${tilt}° from flat. `) +
+      `${usable} usable satellites overhead right now · calculated ${t}. ` +
+      "The Starlink app then fine-tunes the rotation: turn the dish until its outline turns green.";
   }
   drawAll();
 }
@@ -391,7 +407,7 @@ function drawCompass() {
   if (h != null && state.accuracy < 2) {
     hint.innerHTML = '<span class="warn">Compass needs calibrating: wave the phone in a figure-8 a few times.</span>';
   } else {
-    hint.textContent = "Hold the phone flat and point its top edge where you want the dish to face. Keep away from metal and cars.";
+    hint.textContent = "Stand behind the dish, looking the same way as its face. Hold the phone flat with the top edge pointing that way. Keep away from metal and cars.";
   }
 }
 
