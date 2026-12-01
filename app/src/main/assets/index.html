@@ -76,22 +76,8 @@ footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
     <div class="coords" id="coords">No location yet</div>
   </section>
 
-  <section id="dishSec">
-    <div class="label">Live from your dish</div>
-    <div class="dish-intro" id="dishIntro">Most accurate: connect the phone to your Starlink Wi-Fi and the app reads the exact direction Starlink wants straight from the dish.</div>
-    <button class="gps" id="dishBtn">Connect to my dish</button>
-    <div id="dishLive" hidden>
-      <div class="guide" id="dishGuide">—</div>
-      <div class="answer">
-        <div class="big"><div class="v" id="dishNow">—</div><div class="s">dish faces now</div></div>
-        <div class="big"><div class="v" id="dishWant">—</div><div class="s">Starlink wants</div></div>
-      </div>
-    </div>
-    <div class="note" id="dishNote"></div>
-  </section>
-
   <section>
-    <div class="label">Estimate from satellite data</div>
+    <div class="label">Point the dish</div>
     <div class="answer">
       <div class="big"><div class="v" id="dirV">—</div><div class="s" id="dirS">compass direction</div></div>
       <div class="big"><div class="v" id="tiltV">—</div><div class="s">tilt from flat</div></div>
@@ -140,6 +126,20 @@ footer{font-size:12px;color:var(--muted);text-align:center;padding:0 8px}
       </div>
       <div class="hint">Centre is straight up, edge is the horizon. The dish needs this patch of sky clear of trees and buildings.</div>
     </div>
+  </section>
+
+  <section id="dishSec">
+    <div class="label">Optional: check with your dish</div>
+    <div class="dish-intro" id="dishIntro">Not needed to find the direction. Once the dish is installed and powered, you can connect to its Wi-Fi to confirm the alignment.</div>
+    <button class="gps" id="dishBtn">Connect to my dish</button>
+    <div id="dishLive" hidden>
+      <div class="guide" id="dishGuide">—</div>
+      <div class="answer">
+        <div class="big"><div class="v" id="dishNow">—</div><div class="s">dish faces now</div></div>
+        <div class="big"><div class="v" id="dishWant">—</div><div class="s">Starlink wants</div></div>
+      </div>
+    </div>
+    <div class="note" id="dishNote"></div>
   </section>
 
   <footer>Directions use true north (magnetic correction applied automatically). This is an independent estimate; confirm with the Obstructions check in the official Starlink app.</footer>
@@ -259,27 +259,18 @@ function geoArc(gd) {
   return pts;
 }
 
-// Starlink dishes face the pole: north in the northern hemisphere, south in the
-// southern, keeping the geostationary belt (over the equator) out of view. That
-// matches Starlink's own guidance and what its app asks for. Only the tilt is
-// optimised here. Close to the equator both directions are tried.
+// What Starlink actually asks dishes to do, from real dish readings
+// (desired_boresight_* reported by the dish): face true north in the northern
+// hemisphere, true south in the southern, with the face about 20° from flat
+// (boresight elevation ~70°). Satellite data is used to show the sky the dish
+// will use and how many satellites it can see there.
+const TARGET_EL = 70;
 function bestPointing(points, lat) {
-  if (!points.length) return null;
-  const cosFov = Math.cos(FOV_HALF * D2R);
-  const azimuths = Math.abs(lat) < 15 ? [0, 180] : [lat >= 0 ? 0 : 180];
-  let best = null;
-  for (const az of azimuths) {
-    for (let el = 30; el <= 90; el += 1) {
-      const c = vec(az * D2R, el * D2R);
-      let score = 0, n = 0;
-      for (const p of points) {
-        const d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2];
-        if (d >= cosFov) { score += d; n++; }
-      }
-      if (!best || score > best.score) best = { az, el, score, n };
-    }
-  }
-  return best;
+  const az = lat >= 0 ? 0 : 180;
+  const c = vec(az * D2R, TARGET_EL * D2R), cosFov = Math.cos(FOV_HALF * D2R);
+  let n = 0;
+  for (const p of points) if (p[0] * c[0] + p[1] * c[1] + p[2] * c[2] >= cosFov) n++;
+  return { az, el: TARGET_EL, n };
 }
 
 function calculate() {
@@ -352,10 +343,10 @@ function showResult() {
     const usable = r.now.filter(s => s.kind === "ok").length;
     const t = r.time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     $("resultNote").textContent =
-      `Turn the dish so its white face looks ${side}, with the kickstand and cable on the ${back} side. ` +
-      (tilt < 3 ? "Keep the face almost flat. " : `Tilt the face about ${tilt}° from flat. `) +
+      `Turn the dish so its white face looks due ${side} (true ${side}), with the kickstand and cable on the ${back} side, ` +
+      `and tilt the face about ${tilt}° from flat. This is what Starlink asks real dishes to do. ` +
       `${usable} usable satellites overhead right now · calculated ${t}. ` +
-      "The Starlink app then fine-tunes the rotation: turn the dish until its outline turns green.";
+      "Check the Sky tab for trees or buildings in the dish's view.";
   }
   drawAll();
 }
