@@ -1,0 +1,25 @@
+name: Fetch satellite data (test)
+on:
+  push:
+    branches: [fetch-tle]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Starlink orbits
+        run: |
+          mkdir -p data
+          curl -sSfL -A "StarlinkAim-test" "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle" -o data/starlink.tle
+          wc -l data/starlink.tle
+      - name: Save to branch
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan tle-data
+          git rm -rq --cached .
+          git add data/starlink.tle
+          git commit -qm "Starlink TLE snapshot $(date -u +%FT%TZ)"
+          git push -f origin tle-data
